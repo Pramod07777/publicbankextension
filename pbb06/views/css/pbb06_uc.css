@@ -1,0 +1,15 @@
+/* pbb06 Unified Checkout (loaded on the checkout page only) */
+.pbb06-uc {
+    width: 100%;
+    max-width: 100%;
+    margin: 0.5em 0 1em;
+}
+.pbb06-uc .pbb06-uc-status {
+    margin-bottom: 0.75em;
+}
+.pbb06-uc .pbb06-uc-buttons {
+    width: 100%;
+}
+.pbb06-uc .pbb06-uc-buttons:empty {
+    display: none;
+}

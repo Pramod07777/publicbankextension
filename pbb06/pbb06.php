@@ -32,6 +32,7 @@ require_once dirname(__FILE__).'/classes/Pbb06Instalment.php';
 require_once dirname(__FILE__).'/classes/Pbb06HttpSignature.php';
 require_once dirname(__FILE__).'/classes/Pbb06RestClient.php';
 require_once dirname(__FILE__).'/classes/Pbb06Jwt.php';
+require_once dirname(__FILE__).'/classes/Pbb06Jwe.php';
 require_once dirname(__FILE__).'/classes/Pbb06UnifiedCheckout.php';
 require_once dirname(__FILE__).'/classes/Pbb06OrderService.php';
 require_once dirname(__FILE__).'/classes/Pbb06Webhook.php';
@@ -1868,6 +1869,10 @@ class pbb06 extends PaymentModule
 					'.$this->settingRow($this->l('Webhook URL to register'), '<input type="text" readonly="readonly" value="'.$this->esc($webhookUrl).'" style="width:460px;" onclick="this.select()" />').'
 					'.$this->settingRow($this->l('Digital signature Key ID'), $this->textInput('pbb06_wh_key_id', $s['wh_key_id'])).'
 					'.$this->settingRow($this->l('Digital signature Key'), $this->secretInput('pbb06_wh_key', $s['has_wh_key'])).'
+					'.$this->settingRow($this->l('MLE private key (PEM)'), '<textarea name="pbb06_wh_mle_key" autocomplete="off" spellcheck="false" style="width:460px; height:80px; font-family:monospace;" placeholder="'
+						.$this->esc($s['has_mle_key'] ? $this->l('Saved - leave empty to keep') : '-----BEGIN PRIVATE KEY-----').'"></textarea><br /><small>'
+						.$this->esc($this->l('Unified Checkout webhooks are encrypted (message-level encryption). Paste the RSA 2048 private key whose certificate is registered with CyberSource (POST /kms/egress/v2/keys-asym).'))
+						.'</small>').'
 
 					<tr><td colspan="2"><h3>'.$this->l('Legacy Secure Acceptance (rollback until go-live)').'</h3></td></tr>
 					'.$this->settingRow($this->l('Use legacy Secure Acceptance'), $this->checkbox('pbb06_legacy_sa', $s['legacy'])
@@ -2000,6 +2005,7 @@ class pbb06 extends PaymentModule
             'decline_order' => Pbb06Config::createOrderOnDecline(),
             'wh_key_id' => Pbb06Config::get('WH_KEY_ID', ''),
             'has_wh_key' => Pbb06Config::get('WH_KEY', '') !== '',
+            'has_mle_key' => Pbb06Config::getMlePrivateKey() !== '',
             // legacy Secure Acceptance - REMOVE-AFTER-GO-LIVE
             'legacy' => Pbb06Config::isLegacyEnabled(),
             'key_name' => Pbb06Config::get('KEY_NAME', ''),
@@ -2018,7 +2024,7 @@ class pbb06 extends PaymentModule
         $v = array();
         foreach (array('pbb06_uc_merchant_id', 'pbb06_uc_key_id', 'pbb06_uc_secret', 'pbb06_uc_sessions_path',
             'pbb06_uc_client_version', 'pbb06_uc_processing', 'pbb06_uc_capture', 'pbb06_uc_instalment_mode',
-            'pbb06_uc_instalment_json', 'pbb06_wh_key_id', 'pbb06_wh_key', 'pbb06_key_name', 'pbb06_access_key',
+            'pbb06_uc_instalment_json', 'pbb06_wh_key_id', 'pbb06_wh_key', 'pbb06_wh_mle_key', 'pbb06_key_name', 'pbb06_access_key',
             'pbb06_secret_key', 'pbb06_profile_id') as $field) {
             $v[$field] = trim((string)Tools::getValue($field, ''));
         }
@@ -2076,6 +2082,9 @@ class pbb06 extends PaymentModule
         if ($v['pbb06_wh_key'] !== '' && !$this->isBase64Key($v['pbb06_wh_key'])) {
             $errors[] = $this->l('Webhook digital signature key must be the base64 key returned when the key was created.');
         }
+        if ($v['pbb06_wh_mle_key'] !== '' && !Pbb06Jwe::isValidPrivateKey($v['pbb06_wh_mle_key'])) {
+            $errors[] = $this->l('MLE private key must be an unencrypted RSA private key (PEM, 2048 bits or more).');
+        }
         // legacy Secure Acceptance - REMOVE-AFTER-GO-LIVE
         $hasLegacySecret = $v['pbb06_secret_key'] !== '' || Pbb06Config::get('SECRET_KEY', '') !== '';
         if ($legacy && ($v['pbb06_access_key'] === '' || $v['pbb06_profile_id'] === '' || !$hasLegacySecret)) {
@@ -2112,6 +2121,9 @@ class pbb06 extends PaymentModule
         Pbb06Config::set('WH_KEY_ID', $v['pbb06_wh_key_id']);
         if ($v['pbb06_wh_key'] !== '') {
             Pbb06Config::set('WH_KEY', $v['pbb06_wh_key']);
+        }
+        if ($v['pbb06_wh_mle_key'] !== '') {
+            Pbb06Config::set('WH_MLE_KEY', str_replace("\r\n", "\n", $v['pbb06_wh_mle_key']));
         }
         Pbb06Config::set('LEGACY_SA', $legacy);
         Pbb06Config::set('KEY_NAME', $v['pbb06_key_name']);

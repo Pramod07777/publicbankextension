@@ -37,20 +37,44 @@ class pbb06WebhookModuleFrontController extends ModuleFrontController
 
         $raw = (string)file_get_contents('php://input');
         $header = isset($_SERVER['HTTP_V_C_SIGNATURE']) ? (string)$_SERVER['HTTP_V_C_SIGNATURE'] : '';
-        $json = json_decode($raw, true);
+        $whKeyId = (string)Pbb06Config::get('WH_KEY_ID', '');
+        $whKey = (string)Pbb06Config::get('WH_KEY', '');
 
-        $log = array(
-            'payload_sha256' => hash('sha256', $raw),
-            'notification_id' => is_array($json) && isset($json['notificationId']) ? $json['notificationId'] : '',
-            'event_type' => is_array($json) && isset($json['eventType']) ? $json['eventType'] : '',
-        );
+        $log = array('payload_sha256' => hash('sha256', $raw));
+        $outer = json_decode($raw, true);
 
-        $valid = Pbb06Webhook::verifySignature(
-            $raw,
-            $header,
-            (string)Pbb06Config::get('WH_KEY_ID', ''),
-            (string)Pbb06Config::get('WH_KEY', '')
-        );
+        // Unified Checkout webhooks are message-level encrypted (JWE). The docs do not say
+        // whether v-c-signature covers the encrypted or the decrypted body, so either is accepted.
+        $sigOnRaw = Pbb06Webhook::verifySignature($raw, $header, $whKeyId, $whKey);
+        $body = $raw;
+        $mle = false;
+        $jwe = Pbb06Jwe::find($raw);
+        if ($jwe !== null && ($sigOnRaw || $header !== '')) {
+            try {
+                $decrypted = Pbb06Jwe::decrypt($jwe, Pbb06Config::getMlePrivateKey());
+                $body = $decrypted['plaintext'];
+                $mle = true;
+            } catch (Pbb06Exception $e) {
+                $log['result'] = 'error: MLE '.$e->getMessage();
+                Pbb06Webhook::log($log);
+                Pbb06Logger::error('Webhook could not be decrypted: '.$e->getMessage());
+                // Genuine notification but our key is wrong/missing: 500 so CyberSource retries
+                $this->respond($sigOnRaw ? 500 : 401, $sigOnRaw ? 'error' : 'invalid signature');
+            }
+        }
+        $json = json_decode($body, true);
+        $meta = is_array($json) ? $json : (is_array($outer) ? $outer : array());
+        foreach (array('notification_id' => array('notificationId', 'webhookId'), 'event_type' => array('eventType')) as $col => $keys) {
+            $log[$col] = '';
+            foreach ($keys as $key) {
+                if (isset($meta[$key]) && is_scalar($meta[$key])) {
+                    $log[$col] = (string)$meta[$key];
+                    break;
+                }
+            }
+        }
+
+        $valid = $sigOnRaw || ($mle && Pbb06Webhook::verifySignature($body, $header, $whKeyId, $whKey));
         $log['signature_valid'] = $valid ? 1 : 0;
 
         if (!$valid) {
@@ -92,7 +116,7 @@ class pbb06WebhookModuleFrontController extends ModuleFrontController
         try {
             $service = new Pbb06OrderService($this->module);
             $handled = $service->handleResult($result, 'webhook', Pbb06Config::isAutoProcessing() ? 'auto' : 'server');
-            $log['result'] = 'ok: outcome '.$handled['outcome'].' order '.(int)$handled['id_order'];
+            $log['result'] = 'ok: outcome '.$handled['outcome'].' order '.(int)$handled['id_order'].($mle ? ' (mle)' : '');
             Pbb06Webhook::log($log);
             $this->respond(200, 'ok');
         } catch (Pbb06Exception $e) {

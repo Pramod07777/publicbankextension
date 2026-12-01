@@ -103,7 +103,31 @@ Callback URLs given to bank:
 
 **Acceptance:** instalment payments complete in sandbox and create paid orders; declines/cancels don't; webhook covers a closed browser; bank UAT sign-off; one successful live transaction.
 
-## 7. Reference
+## 7. Webhook message-level encryption (MLE) setup
+
+The UC developer guide says Unified Checkout webhooks are encrypted (MLE), so pbb06 decrypts them before checking the result. Decryption is in `pbb06/classes/Pbb06Jwe.php`. It handles JWE with RSA-OAEP-256 or RSA-OAEP and A128/192/256GCM, and needs no library.
+
+**One-time setup, per environment (sandbox, then production), per module/subscription:**
+
+1. Generate the key pair and certificate (CyberSource Webhooks guide, "Generate"):
+   ```
+   openssl req -x509 -newkey rsa:2048 -keyout request_private.pem -out request_certificate.pem -days 365 -nodes -subj "/CN=RequestKey/O=Illegear/C=MY"
+   ```
+2. Register the certificate with CyberSource: `POST /kms/egress/v2/keys-asym` (test host `apitest.cybersource.com`). Put the certificate body on one line, without the BEGIN/END lines, in `keyInformation.pub`. Each webhook subscription needs its own certificate.
+3. Create the digital signature key: `POST /kms/egress/v2/keys-sym` (`keyType: sharedSecret`, `provider: nrtd`). Save the returned `keyId` and `key` in the module settings as **Digital signature Key ID** and **Key**. Replace them yearly.
+4. Paste the contents of `request_private.pem` into the module settings as **MLE private key (PEM)**. Never commit or email this file.
+5. Create the subscription (`POST /notification-subscriptions/v2/webhooks`, product `unifiedCheckout`, event `uc.orders.transactionresults`, `securityPolicy.securityType: KEY`) with the module's webhook URL.
+
+**Not documented yet; confirm with CyberSource (Jacky Lam) or from the first sandbox webhook:**
+- The exact wire format. The code accepts a compact JWE as the whole body, or a JWE inside any JSON field (for example `encryptedPayload`).
+- Whether `v-c-signature` covers the encrypted body or the decrypted body. The code accepts either; both are HMAC-checked.
+- How a subscription is linked to the registered MLE certificate.
+
+The webhook log (`ps_pbb06_webhook_log`) marks decrypted notifications with `(mle)` and records decryption failures as `error: MLE ...`.
+
+Inbound webhook IPs (for a firewall allow-list): 198.241.206.21, 198.241.207.21.
+
+## 8. Reference
 
 - Bank guide: "Kick start – Upgrading to Unified Checkout" (PDF, 10 slides). Covers feature comparison, endpoint change, request/response and auth changes, migration steps, payment flow, and FAQ.
 - Quotation doc: https://claude.ai/artifact/5vh39yJycGLJZcSbars6tQ

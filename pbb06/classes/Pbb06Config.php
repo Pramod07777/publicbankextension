@@ -64,7 +64,7 @@ class Pbb06Config
             'UC_MERCHANT_ID', 'UC_KEY_ID', 'UC_SECRET',
             'UC_SESSIONS_PATH', 'UC_CLIENT_VERSION', 'UC_PROCESSING', 'UC_CAPTURE',
             'UC_3DS', 'UC_DM', 'UC_INSTALMENT_MODE', 'UC_INSTALMENT_JSON', 'UC_DECLINE_ORDER',
-            'WH_KEY_ID', 'WH_KEY',
+            'WH_KEY_ID', 'WH_KEY', 'WH_MLE_KEY',
             'OS_PENDING', 'JWK_CACHE',
             // shared test/live switch (existing key, 'on' = test)
             'TEST',
@@ -211,6 +211,15 @@ class Pbb06Config
     public static function isLegacyEnabled()
     {
         return (bool)self::get('LEGACY_SA', 0);
+    }
+
+    /**
+     * RSA private key (PEM) for decrypting message-level encrypted webhooks.
+     * Its certificate is registered with CyberSource via POST /kms/egress/v2/keys-asym.
+     */
+    public static function getMlePrivateKey()
+    {
+        return (string)self::get('WH_MLE_KEY', '');
     }
 
     public static function getPendingStateId()

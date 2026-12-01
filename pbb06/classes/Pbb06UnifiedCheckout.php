@@ -53,7 +53,7 @@ class Pbb06UnifiedCheckout
             'allowedCardNetworks' => array('VISA', 'MASTERCARD'),
             'allowedPaymentTypes' => array('PANENTRY'),
             'country' => 'MY',
-            'locale' => 'en_MY',
+            'locale' => 'en_GB', // en_MY is not a supported UC locale (only ms_MY for Malaysia)
             'captureMandate' => array(
                 'billingType' => 'NONE',
                 'requestEmail' => false,

@@ -14,6 +14,7 @@
     'use strict';
 
     var FORM_ID = 'pbb06-uc-form';
+    var CANCEL_REASONS = ['COMPLETE_TRANSACTION_CANCELED', 'COMPLETE_TRANSACTION_CANCELLED'];
     var busy = false;
     var libraryPromise = null;
 
@@ -159,8 +160,9 @@
             })
             .catch(function (error) {
                 mountEl.innerHTML = '';
+                // The UC guide spells this reason both ways (CANCELED / CANCELLED)
                 if (error && error.name === 'UnifiedCheckoutError'
-                    && error.reason === 'COMPLETE_TRANSACTION_CANCELED') {
+                    && CANCEL_REASONS.indexOf(error.reason) !== -1) {
                     fail(form, data.msgCancelled, true);
                 } else if (error && error.pbb06Server) {
                     fail(form, error.message || data.msgError, error.retry);

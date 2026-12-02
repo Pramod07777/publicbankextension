@@ -35,6 +35,8 @@ require_once dirname(__FILE__).'/classes/Pbb06Jwt.php';
 require_once dirname(__FILE__).'/classes/Pbb06Jwe.php';
 require_once dirname(__FILE__).'/classes/Pbb06UnifiedCheckout.php';
 require_once dirname(__FILE__).'/classes/Pbb06OrderService.php';
+require_once dirname(__FILE__).'/classes/Pbb06PayerAuth.php';
+require_once dirname(__FILE__).'/classes/Pbb06ServerPayment.php';
 require_once dirname(__FILE__).'/classes/Pbb06Webhook.php';
 require_once dirname(__FILE__).'/classes/Pbb06Installer.php';
 require_once dirname(__FILE__).'/classes/Pbb06LegacySa.php'; // REMOVE-AFTER-GO-LIVE
@@ -49,7 +51,7 @@ class pbb06 extends PaymentModule
     public function __construct() {
         $this->name = 'pbb06';
         $this->tab = 'payments_gateways';
-        $this->version = '2.0.0';
+        $this->version = '2.0.1';
         $this->ps_versions_compliancy = array('min' => '1.7', 'max' => _PS_VERSION_);
         $this->author = 'HDI365 Sdn Bhd';
         $this->module_key = '6f71ca0e0e3465122dfdfeb5d3a43a19';
@@ -534,6 +536,7 @@ class pbb06 extends PaymentModule
         }
         $this->smarty->assign(array(
             'pbb06_session_url' => $this->context->link->getModuleLink($this->name, 'session', array(), true),
+            'pbb06_authsetup_url' => $this->context->link->getModuleLink($this->name, 'authsetup', array(), true),
             'pbb06_result_url' => $this->context->link->getModuleLink($this->name, 'result', array(), true),
             'pbb06_token' => Tools::getToken(false),
         ));
@@ -1840,15 +1843,15 @@ class pbb06 extends PaymentModule
 					'.$this->settingRow($this->l('Client version (optional)'), $this->textInput('pbb06_uc_client_version', $s['client_version'])
 						.'<br /><small>'.$this->l('Leave empty unless the bank asks for a specific version.').'</small>').'
 					'.$this->settingRow($this->l('Payment processing'), $this->select('pbb06_uc_processing', $s['processing'], array(
-						Pbb06Config::PROCESSING_AUTO => $this->l('Unified Checkout processes the payment (autoProcessing) - recommended'),
-						Pbb06Config::PROCESSING_SERVER => $this->l('Shop server calls the Payments API with the transient token'),
+						Pbb06Config::PROCESSING_AUTO => $this->l('Unified Checkout processes the payment (autoProcessing) - cannot send the instalment plan'),
+						Pbb06Config::PROCESSING_SERVER => $this->l('Shop server calls the Payments API with the transient token - required for instalments'),
 					))).'
 					'.$this->settingRow($this->l('Transaction type'), $this->select('pbb06_uc_capture', $s['capture'], array(
 						'sale' => $this->l('Sale (authorise and capture)'),
 						'auth' => $this->l('Authorise only'),
 					))).'
 					'.$this->settingRow($this->l('3-D Secure'), $this->checkbox('pbb06_uc_3ds', $s['3ds'])
-						.' <small>'.$this->l('Handled by Unified Checkout in autoProcessing mode only.').'</small>').'
+						.' <small>'.$this->l('Verifies the cardholder (OTP) before payment, in both processing modes.').'</small>').'
 					'.$this->settingRow($this->l('Decision Manager'), $this->checkbox('pbb06_uc_dm', $s['dm'])).'
 					'.$this->settingRow($this->l('Send instalment plan to bank'), $this->select('pbb06_uc_instalment_mode', $s['instalment_mode'], array(
 						Pbb06Config::INSTALMENT_AUTO => $this->l('Yes - with the request of the selected processing mode (recommended)'),

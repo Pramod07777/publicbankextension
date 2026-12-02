@@ -42,8 +42,23 @@ class pbb06SessionModuleFrontController extends ModuleFrontController
 
         try {
             $uc = new Pbb06UnifiedCheckout();
+            if (!Pbb06Config::isAutoProcessing()) {
+                // Never offer a new payment while an earlier one may have succeeded
+                $payment = new Pbb06ServerPayment($uc, new Pbb06OrderService($this->module));
+                $previous = $payment->checkPrevious($cart);
+                if ($previous && $previous['id_order']) {
+                    $this->respond(array('ok' => true, 'redirect' => $this->confirmationUrl($cart, $previous['id_order'])));
+                }
+            }
             $session = $uc->createSession($cart);
-        } catch (Pbb06Exception $e) {
+        } catch (Pbb06PaymentUnresolvedException $e) {
+            Pbb06Logger::warning('Payment blocked: '.$e->getMessage(), $cart->id);
+            $this->respond(array(
+                'ok' => false,
+                'message' => $this->module->l('We are still checking your earlier payment with the bank. Please do not pay with another method. Wait a few minutes and press retry: you will not be charged twice.', 'session'),
+            ), 409);
+        } catch (Exception $e) {
+            // Pbb06Exception, or PrestaShopException from order creation
             Pbb06Logger::error('Session creation failed: '.$e->getMessage(), $cart->id);
             $this->respond(array(
                 'ok' => false,
@@ -57,6 +72,18 @@ class pbb06SessionModuleFrontController extends ModuleFrontController
             'clientLibrary' => $session['clientLibrary'],
             'clientLibraryIntegrity' => $session['clientLibraryIntegrity'],
             'autoProcessing' => (bool)$session['autoProcessing'],
+            'threeDS' => (bool)$session['threeDS'],
+        ));
+    }
+
+    protected function confirmationUrl(Cart $cart, $idOrder)
+    {
+        $customer = new Customer((int)$cart->id_customer);
+        return $this->context->link->getPageLink('order-confirmation', true, null, array(
+            'id_cart' => (int)$cart->id,
+            'id_module' => (int)$this->module->id,
+            'id_order' => (int)$idOrder,
+            'key' => $customer->secure_key,
         ));
     }
 

@@ -1,6 +1,6 @@
 # Handoff: Illegear – Public Bank Secure Acceptance → Unified Checkout migration
 
-_Last updated: 1 Dec 2026_
+_Last updated: 2 Dec 2026_
 
 ## 1. Summary
 
@@ -32,7 +32,7 @@ _Last updated: 1 Dec 2026_
 | Prompt for Claude in VS Code to implement | Written (see §6) |
 | Email to bank (22 questions, sandbox request) | Drafted and reformatted (sections A–F, Q1–22). Advised adding "I am the payment integration vendor for Illegear" and CC'ing Illegear's contact |
 | Bank sandbox credentials | **Waiting on bank** |
-| Development | Not started |
+| Development | pbb06 coded and tested locally against a simulated bank (see §7–§8). Not yet tested on the CyberSource sandbox. pbb, pbb12, pbb18 not started |
 
 **Open follow-ups**
 - The quotation covers the 6-month module only. It needs re-pricing for straight, 12 and 18 months (or 24, see warning above).
@@ -116,18 +116,42 @@ The UC developer guide says Unified Checkout webhooks are encrypted (MLE), so pb
 2. Register the certificate with CyberSource: `POST /kms/egress/v2/keys-asym` (test host `apitest.cybersource.com`). Put the certificate body on one line, without the BEGIN/END lines, in `keyInformation.pub`. Each webhook subscription needs its own certificate.
 3. Create the digital signature key: `POST /kms/egress/v2/keys-sym` (`keyType: sharedSecret`, `provider: nrtd`). Save the returned `keyId` and `key` in the module settings as **Digital signature Key ID** and **Key**. Replace them yearly.
 4. Paste the contents of `request_private.pem` into the module settings as **MLE private key (PEM)**. Never commit or email this file.
-5. Create the subscription (`POST /notification-subscriptions/v2/webhooks`, product `unifiedCheckout`, event `uc.orders.transactionresults`, `securityPolicy.securityType: KEY`) with the module's webhook URL.
+5. Create the subscription (`POST /notification-subscriptions/v2/webhooks`, product `payments`, events `payments.authorization.status.accepted`, `.rejected` and `.reviewed`; CyberSource support must enable them first, `securityPolicy.securityType: KEY`) with the module's webhook URL.
 
-**Not documented yet; confirm with CyberSource (Jacky Lam) or from the first sandbox webhook:**
-- The exact wire format. The code accepts a compact JWE as the whole body, or a JWE inside any JSON field (for example `encryptedPayload`).
-- Whether `v-c-signature` covers the encrypted body or the decrypted body. The code accepts either; both are HMAC-checked.
-- How a subscription is linked to the registered MLE certificate.
+**Confirmed by Visa (Jacky Lam):** the body is `{"encryptedRequest": <JWE>}` (RSA-OAEP-256, A256GCM), and the signature covers the decrypted payload.
 
 The webhook log (`ps_pbb06_webhook_log`) marks decrypted notifications with `(mle)` and records decryption failures as `error: MLE ...`.
 
 Inbound webhook IPs (for a firewall allow-list): 198.241.206.21, 198.241.207.21.
 
-## 8. Reference
+## 8. Server processing, 3-D Secure and double payment protection (v2.0.1)
+
+Visa (Jacky Lam, Dec 2026) confirmed that instalments need server processing, that we must call Payer Authentication ourselves, and that `uc.orders.transactionresults` is not sent for these payments. Set **Payment processing** to the server option (the default on new installs) and keep **3-D Secure** on.
+
+**Payment steps**
+
+1. Unified Checkout returns a transient token to the browser (session without `completeMandate`).
+2. `authsetup` controller: `POST /risk/v1/authentication-setups`. The browser then runs the hidden device data iframe (10 seconds at most).
+3. `result` controller: `POST /pts/v2/payments` with `actionList: CONSUMER_AUTHENTICATION` and the instalment fields. The answer is paid, refused, or `PENDING_AUTHENTICATION`.
+4. If pending: the card bank's OTP window opens. The bank returns to `modules/pbb06/challenge_return.php`. That file does not load PrestaShop on purpose, so the customer's cookie is not replaced. The web server must allow direct access to it.
+5. `result` controller: `POST /pts/v2/payments` with `VALIDATE_CONSUMER_AUTHENTICATION`. The 3DS id comes from our database and works once, for the same card and the same amount.
+
+No order is created while 3DS is open or after it failed.
+
+**Double payment protection.** Each payment request is stored in `ps_pbb06_attempt` before it is sent. If the answer is lost, no new payment is sent for that cart until Transaction Search (`/tss/v2/searches`) gives a clear result. If the bank has no record after 15 minutes (`Pbb06ServerPayment::HOLD_SECONDS`), the customer may pay again. If search fails or is unclear, the cart stays blocked: staff must check the payment in Business Center.
+
+**Check on the sandbox**
+
+- The transient token can be used for setup, the 3DS request and the request after the challenge.
+- `tokenInformation.transientToken` (the token's `jti`) is accepted by the setup call for a Unified Checkout token.
+- The JSON types of the `deviceInformation` fields (the documentation is not consistent: booleans or "Y"/"N").
+- The answer for a failed authentication (status, `errorInformation.reason`).
+- What happens when 3DS is unavailable for a card: CyberSource may still approve the payment, without liability shift. Ask PBB if this is allowed.
+- How long a new payment takes to appear in Transaction Search.
+- The content of a `payments.authorization.*` webhook. If it only has the transaction id, the module looks it up.
+- The instalment field names (PBB).
+
+## 9. Reference
 
 - Bank guide: "Kick start – Upgrading to Unified Checkout" (PDF, 10 slides). Covers feature comparison, endpoint change, request/response and auth changes, migration steps, payment flow, and FAQ.
 - Quotation doc: https://claude.ai/artifact/5vh39yJycGLJZcSbars6tQ

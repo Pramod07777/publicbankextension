@@ -92,6 +92,12 @@ class Pbb06OrderService
         $existing = $this->getTransaction($cart->id);
         $idOrder = (int)Order::getOrderByCartId($cart->id);
 
+        // 3DS not finished or failed: nothing is paid, so no order and no change to an existing one.
+        if (in_array($outcome, array(Pbb06UnifiedCheckout::OUTCOME_AUTH_REQUIRED, Pbb06UnifiedCheckout::OUTCOME_AUTH_FAILED))) {
+            Pbb06Logger::info('3DS '.$outcome.' for '.$result['reference'].' source='.$source, $cart->id);
+            return array('id_order' => $idOrder, 'outcome' => $outcome, 'id_cart' => (int)$cart->id);
+        }
+
         // Same notification/result seen again: nothing to do.
         if ($idOrder && $existing && $existing['transaction_id'] === (string)$result['id']
             && $existing['outcome'] === $outcome
@@ -296,14 +302,14 @@ class Pbb06OrderService
         return Pbb06Config::MODULE_NAME.'_'.md5(_DB_NAME_._DB_PREFIX_).'_'.(int)$cartId;
     }
 
-    protected function lock($cartId)
+    public function lock($cartId)
     {
         return (int)Db::getInstance()->getValue(
             'SELECT GET_LOCK(\''.pSQL($this->lockName($cartId)).'\', '.(int)self::LOCK_TIMEOUT.')'
         ) === 1;
     }
 
-    protected function unlock($cartId)
+    public function unlock($cartId)
     {
         Db::getInstance()->getValue('SELECT RELEASE_LOCK(\''.pSQL($this->lockName($cartId)).'\')');
     }

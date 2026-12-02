@@ -2,7 +2,7 @@
 <module>
 	<name>PBB06</name>
 	<displayName><![CDATA[Public Bank 6-months Credit Card Installment]]></displayName>
-	<version><![CDATA[2.0.0]]></version>
+	<version><![CDATA[2.0.1]]></version>
 	<description><![CDATA[Accepts payments by Public Bank - 6 months 0% instalment]]></description>
 	<author><![CDATA[HDI365 Sdn Bhd]]></author>
 	<tab><![CDATA[payments_gateways]]></tab>

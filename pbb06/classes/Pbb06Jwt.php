@@ -55,6 +55,29 @@ class Pbb06Jwt
         );
     }
 
+    /**
+     * The JWT in a browser result: the string itself, or the first one inside its JSON.
+     * @return string
+     * @throws Pbb06Exception
+     */
+    public static function find($raw)
+    {
+        if (self::looksLikeJwt($raw)) {
+            return trim($raw);
+        }
+        $queue = array(Tools::strlen($raw) > 65536 ? null : json_decode($raw, true));
+        while ($queue) {
+            $node = array_shift($queue);
+            if (self::looksLikeJwt($node)) {
+                return trim($node);
+            }
+            if (is_array($node)) {
+                $queue = array_merge($queue, array_values($node));
+            }
+        }
+        throw new Pbb06Exception('No transient token in browser result');
+    }
+
     public static function looksLikeJwt($value)
     {
         return is_string($value) && preg_match('/^[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+$/', trim($value));

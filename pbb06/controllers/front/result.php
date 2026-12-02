@@ -54,22 +54,32 @@ class pbb06ResultModuleFrontController extends ModuleFrontController
         $mode = Pbb06Config::isAutoProcessing() ? Pbb06Config::PROCESSING_AUTO : Pbb06Config::PROCESSING_SERVER;
         try {
             $uc = new Pbb06UnifiedCheckout();
+            $service = new Pbb06OrderService($this->module);
             if ($mode === Pbb06Config::PROCESSING_AUTO) {
                 $result = $this->resultFromAutoProcessing($raw, $uc, $cart);
+                if ($result['reference'] !== $expectedReference) {
+                    throw new Pbb06Exception('Reference mismatch: got '.$result['reference'].' expected '.$expectedReference);
+                }
+                $handled = $service->handleResult($result, 'browser', $mode);
             } else {
                 $token = Pbb06Jwt::looksLikeJwt($raw) ? trim($raw) : $this->findJwt(json_decode($raw, true));
                 if (!$token) {
                     throw new Pbb06Exception('No transient token in browser result');
                 }
-                $result = $uc->payWithTransientToken($token, $cart);
+                $payment = new Pbb06ServerPayment($uc, $service);
+                if (Tools::getValue('step') === 'challenge_done') {
+                    $handled = $payment->payAfterChallenge($token, $cart);
+                } else {
+                    $handled = $payment->pay($token, $cart, Pbb06Config::use3ds() ? $this->authFields() : array());
+                }
             }
-
-            if ($result['reference'] !== $expectedReference) {
-                throw new Pbb06Exception('Reference mismatch: got '.$result['reference'].' expected '.$expectedReference);
-            }
-
-            $service = new Pbb06OrderService($this->module);
-            $handled = $service->handleResult($result, 'browser', $mode);
+        } catch (Pbb06PaymentUnresolvedException $e) {
+            Pbb06Logger::error('Payment not resolved: '.$e->getMessage(), $cart->id);
+            $this->respond(array(
+                'ok' => false,
+                'retry' => true, // "retry" first checks the earlier payment, see session controller
+                'message' => $this->module->l('We are still checking your payment with the bank. Please do not pay with another method. Wait a few minutes and press retry: you will not be charged twice.', 'result'),
+            ), 409);
         } catch (Exception $e) {
             // Pbb06Exception (verification) or PrestaShopException (validateOrder)
             Pbb06Logger::error('Browser result rejected: '.get_class($e).' '.$e->getMessage(), $cart->id);
@@ -84,14 +94,45 @@ class pbb06ResultModuleFrontController extends ModuleFrontController
             $this->respond(array('ok' => true, 'redirect' => $this->confirmationUrl($cart, $handled['id_order'])));
         }
 
+        if ($handled['outcome'] === Pbb06UnifiedCheckout::OUTCOME_AUTH_REQUIRED && !empty($handled['auth'])) {
+            $this->respond(array('ok' => true, 'challenge' => array(
+                'url' => $handled['auth']['step_up_url'],
+                'jwt' => $handled['auth']['access_token'],
+                'width' => $handled['auth']['width'],
+                'height' => $handled['auth']['height'],
+            )));
+        }
+
         if ($handled['outcome'] === Pbb06UnifiedCheckout::OUTCOME_CANCELLED) {
             $message = $this->module->l('Payment was cancelled.', 'result');
         } elseif ($handled['outcome'] === Pbb06UnifiedCheckout::OUTCOME_DECLINED) {
             $message = $this->module->l('Your payment was declined. Please try another card or payment method.', 'result');
+        } elseif (in_array($handled['outcome'], array(
+            Pbb06UnifiedCheckout::OUTCOME_AUTH_REQUIRED,
+            Pbb06UnifiedCheckout::OUTCOME_AUTH_FAILED,
+        ))) {
+            $message = $this->module->l('Your card bank could not verify you. You have not been charged. Please try again, or use another card or payment method.', 'result');
+            if (!empty($handled['auth']['message'])) {
+                $message .= ' '.$handled['auth']['message']; // card bank's own text, shown as plain text
+            }
         } else {
             $message = $this->module->l('Your payment could not be completed. Please try again.', 'result');
         }
         $this->respond(array('ok' => false, 'retry' => true, 'message' => $message));
+    }
+
+    /** @throws Pbb06Exception */
+    protected function authFields()
+    {
+        $browser = array();
+        foreach (array('reference_id', 'window_size', 'language', 'color_depth', 'screen_height', 'screen_width', 'time_difference', 'java') as $key) {
+            $browser[$key] = Tools::getValue($key);
+        }
+        return Pbb06PayerAuth::enrolFields($browser, array(
+            'ip' => Tools::getRemoteAddr(),
+            'user_agent' => isset($_SERVER['HTTP_USER_AGENT']) ? $_SERVER['HTTP_USER_AGENT'] : '',
+            'accept' => isset($_SERVER['HTTP_ACCEPT']) ? $_SERVER['HTTP_ACCEPT'] : '',
+        ));
     }
 
     /**

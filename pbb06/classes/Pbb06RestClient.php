@@ -22,6 +22,16 @@ class Pbb06Exception extends Exception
 {
 }
 
+/** A payment request may have been processed but its answer is not known. */
+class Pbb06PaymentUnresolvedException extends Pbb06Exception
+{
+}
+
+/** No usable answer from the gateway (timeout, connection lost). */
+class Pbb06TransportException extends Pbb06Exception
+{
+}
+
 /**
  * Minimal cURL client for the CyberSource REST API (no Composer dependency).
  */
@@ -97,7 +107,7 @@ class Pbb06RestClient
             $error = curl_error($ch);
             curl_close($ch);
             Pbb06Logger::error('HTTP '.$method.' '.$path.' transport error: '.$error);
-            throw new Pbb06Exception('Could not reach the payment gateway');
+            throw new Pbb06TransportException('Could not reach the payment gateway');
         }
         $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);

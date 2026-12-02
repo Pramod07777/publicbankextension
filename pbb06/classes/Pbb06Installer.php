@@ -91,6 +91,25 @@ class Pbb06Installer
             KEY `reference` (`reference`(32))
         ) ENGINE='.$engine.' DEFAULT CHARSET=utf8');
 
+        $ok = $ok && $db->execute('CREATE TABLE IF NOT EXISTS `'.Pbb06ServerPayment::getTableName().'` (
+            `id_pbb06_attempt` INT(10) UNSIGNED NOT NULL AUTO_INCREMENT,
+            `id_cart` INT(10) UNSIGNED NOT NULL,
+            `reference` VARCHAR(32) NOT NULL DEFAULT \'\',
+            `state` VARCHAR(16) NOT NULL DEFAULT \'\',
+            `transaction_id` VARCHAR(64) NOT NULL DEFAULT \'\',
+            `status` VARCHAR(40) NOT NULL DEFAULT \'\',
+            `outcome` VARCHAR(16) NOT NULL DEFAULT \'\',
+            `amount` VARCHAR(20) NOT NULL DEFAULT \'\',
+            `currency` VARCHAR(3) NOT NULL DEFAULT \'\',
+            `auth_transaction_id` VARCHAR(64) NOT NULL DEFAULT \'\',
+            `token_hash` VARCHAR(64) NOT NULL DEFAULT \'\',
+            `request_amount` VARCHAR(20) NOT NULL DEFAULT \'\',
+            `date_add` DATETIME NOT NULL,
+            `date_upd` DATETIME NOT NULL,
+            PRIMARY KEY (`id_pbb06_attempt`),
+            KEY `id_cart` (`id_cart`)
+        ) ENGINE='.$engine.' DEFAULT CHARSET=utf8');
+
         return $ok && self::addMissingColumns();
     }
 
@@ -152,7 +171,7 @@ class Pbb06Installer
     {
         $defaults = array(
             'UC_SESSIONS_PATH' => Pbb06Config::DEFAULT_SESSIONS_PATH,
-            'UC_PROCESSING' => Pbb06Config::PROCESSING_AUTO,
+            'UC_PROCESSING' => Pbb06Config::PROCESSING_SERVER, // Visa: instalments need server processing
             'UC_CAPTURE' => 'sale',
             'UC_3DS' => 1,
             'UC_DM' => 0,

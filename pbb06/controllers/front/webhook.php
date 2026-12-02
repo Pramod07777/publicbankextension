@@ -89,6 +89,13 @@ class pbb06WebhookModuleFrontController extends ModuleFrontController
             $this->respond(200, 'ignored');
         }
 
+        // Payments product: captures, refunds, voids... must not be read as the payment itself.
+        if (strpos($log['event_type'], 'payments.') === 0 && strpos($log['event_type'], 'payments.authorization.') !== 0) {
+            $log['result'] = 'ignored: not a payment event';
+            Pbb06Webhook::log($log);
+            $this->respond(200, 'ignored');
+        }
+
         $result = Pbb06UnifiedCheckout::normalize($json);
         if ($result['reference'] === null && $result['id']) {
             // Some notifications only carry the transaction id: look it up.
@@ -107,7 +114,12 @@ class pbb06WebhookModuleFrontController extends ModuleFrontController
             Pbb06Webhook::log($log);
             $this->respond(200, 'ignored');
         }
-        if (in_array($result['outcome'], array(Pbb06UnifiedCheckout::OUTCOME_ERROR, Pbb06UnifiedCheckout::OUTCOME_CANCELLED))) {
+        if (in_array($result['outcome'], array(
+            Pbb06UnifiedCheckout::OUTCOME_ERROR,
+            Pbb06UnifiedCheckout::OUTCOME_CANCELLED,
+            Pbb06UnifiedCheckout::OUTCOME_AUTH_REQUIRED,
+            Pbb06UnifiedCheckout::OUTCOME_AUTH_FAILED,
+        ))) {
             $log['result'] = 'recorded: outcome '.$result['outcome'];
             Pbb06Webhook::log($log);
             $this->respond(200, 'recorded');

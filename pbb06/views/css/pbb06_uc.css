@@ -13,3 +13,34 @@
 .pbb06-uc .pbb06-uc-buttons:empty {
     display: none;
 }
+/* 3-D Secure challenge (OTP) window */
+.pbb06-3ds {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 100000;
+    display: flex;
+    overflow: auto;
+    padding: 8px;
+    background: rgba(0, 0, 0, 0.6);
+}
+.pbb06-3ds-box {
+    box-sizing: border-box;
+    max-width: 100%;
+    margin: auto;
+    background: #fff;
+}
+.pbb06-3ds-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 12px;
+    color: #232323;
+}
+.pbb06-3ds iframe {
+    display: block;
+    max-width: 100%;
+    border: 0;
+}

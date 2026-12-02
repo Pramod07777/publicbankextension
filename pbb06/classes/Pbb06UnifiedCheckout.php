@@ -26,6 +26,8 @@ class Pbb06UnifiedCheckout
 {
     const OUTCOME_APPROVED = 'approved';
     const OUTCOME_PENDING = 'pending';
+    const OUTCOME_AUTH_REQUIRED = 'auth_required'; // 3DS challenge still to be done, no payment made
+    const OUTCOME_AUTH_FAILED = 'auth_failed'; // 3DS failed, no payment made
     const OUTCOME_DECLINED = 'declined';
     const OUTCOME_CANCELLED = 'cancelled';
     const OUTCOME_ERROR = 'error';
@@ -122,6 +124,7 @@ class Pbb06UnifiedCheckout
             'clientLibrary' => $clientLibrary,
             'clientLibraryIntegrity' => is_string($integrity) ? $integrity : '',
             'autoProcessing' => Pbb06Config::isAutoProcessing(),
+            'threeDS' => !Pbb06Config::isAutoProcessing() && Pbb06Config::use3ds(),
         );
     }
 
@@ -130,10 +133,13 @@ class Pbb06UnifiedCheckout
      * returned by checkout.mount() when autoProcessing is false.
      * The token itself is validated by CyberSource; the decision is taken on the
      * signed server-to-server response, never on browser data.
-     * @return array normalised result
-     * @throws Pbb06Exception
+     * Call through Pbb06ServerPayment, which prevents double payments.
+     * @param array $authFields Pbb06PayerAuth::enrolFields() or validateFields(); empty = no 3DS
+     * @return array normalised result, plus 'auth' (Pbb06PayerAuth::readResponse())
+     * @throws Pbb06PaymentUnresolvedException when the payment may have been made
+     * @throws Pbb06Exception when no payment was made
      */
-    public function payWithTransientToken($transientToken, Cart $cart)
+    public function payWithTransientToken($transientToken, Cart $cart, array $authFields = array())
     {
         $token = Pbb06Jwt::decode($transientToken); // structure + expiry sanity check only
         if (isset($token['payload']['exp']) && (int)$token['payload']['exp'] + Pbb06Jwt::LEEWAY < time()) {
@@ -159,19 +165,45 @@ class Pbb06UnifiedCheckout
         if (!Pbb06Config::useDecisionManager()) {
             $body['processingInformation']['actionList'] = array('DECISION_SKIP');
         }
+        if ($authFields) {
+            if (isset($body['processingInformation']['actionList'])) {
+                $authFields['processingInformation']['actionList'] = array_merge(
+                    $body['processingInformation']['actionList'],
+                    $authFields['processingInformation']['actionList']
+                );
+            }
+            $body = array_replace_recursive($body, $authFields);
+        }
         // Instalment plan (months + split) in the payment request
         if (Pbb06Config::getInstalmentTarget() === Pbb06Config::INSTALMENT_PAYMENTS) {
             $body = array_replace_recursive($body, self::requireInstalmentFragment($amount));
         }
 
-        $response = $this->client->request('POST', '/pts/v2/payments', $body);
-        if (!is_array($response['json'])) {
-            throw new Pbb06Exception('Payment response was not JSON (HTTP '.$response['status'].')');
+        try {
+            $response = $this->client->request('POST', '/pts/v2/payments', $body);
+        } catch (Pbb06TransportException $e) {
+            throw new Pbb06PaymentUnresolvedException($e->getMessage());
+        }
+        if ($response['status'] >= 400 && $response['status'] < 500 && $response['status'] !== 408) {
+            throw new Pbb06Exception('Payment request rejected with HTTP '.$response['status']);
+        }
+        if ($response['status'] < 200 || $response['status'] > 299 || !is_array($response['json'])) {
+            throw new Pbb06PaymentUnresolvedException('Payment answer not usable (HTTP '.$response['status'].')');
         }
         $result = self::normalize($response['json']);
+        if ($result['reference'] === null) {
+            $result['reference'] = $reference; // direct answer to our own request
+        }
+        $result['auth'] = Pbb06PayerAuth::readResponse($response['json']);
+        if ($result['outcome'] === self::OUTCOME_ERROR || $result['reference'] !== $reference) {
+            throw new Pbb06PaymentUnresolvedException(
+                'Unexpected payment answer: status='.$result['raw_status'].' reference='.$result['reference']
+            );
+        }
         Pbb06Logger::info(
             'Payment '.$reference.' HTTP '.$response['status'].' status='.$result['raw_status']
-            .' id='.$result['id'].' correlation='.$response['correlation_id'],
+            .' id='.$result['id'].($authFields ? ' 3DS '.$result['auth']['summary'] : '')
+            .' correlation='.$response['correlation_id'],
             $cart->id
         );
         return $result;
@@ -208,7 +240,110 @@ class Pbb06UnifiedCheckout
         if ($response['status'] !== 200 || !is_array($response['json'])) {
             return null;
         }
-        return self::normalize($response['json']);
+        $result = self::normalize($response['json']);
+        if (is_array(self::getPath($response['json'], 'applicationInformation.applications'))) {
+            // The status here is about settlement ("PENDING" for a paid sale): use the authorisation.
+            $outcome = self::searchOutcome($response['json']);
+            $result['outcome'] = $outcome === null ? self::OUTCOME_ERROR : $outcome;
+        }
+        return $result;
+    }
+
+    /**
+     * Finds a card payment by our order reference (Transaction Search API).
+     * @param string $reference
+     * @param array $ignoreIds transaction ids that are already accounted for
+     * @return array|null normalised result; null when the bank has no such payment
+     * @throws Pbb06Exception when the bank could not be asked or the answer is unclear
+     */
+    public function findPayment($reference, array $ignoreIds = array())
+    {
+        $response = $this->client->request('POST', '/tss/v2/searches', array(
+            'save' => false,
+            'query' => 'clientReferenceInformation.code:'.$reference,
+            'offset' => 0,
+            'limit' => 100,
+            'sort' => 'submitTimeUtc:desc',
+        ));
+        $json = $response['json'];
+        if ($response['status'] < 200 || $response['status'] > 299 || !is_array($json)) {
+            throw new Pbb06Exception('Search returned HTTP '.$response['status']);
+        }
+        if (!isset($json['_embedded']['transactionSummaries'])) {
+            if (isset($json['totalCount']) && (int)$json['totalCount'] === 0) {
+                return null;
+            }
+            throw new Pbb06Exception('Search answer has no transaction list');
+        }
+
+        $best = null;
+        $rank = array(self::OUTCOME_AUTH_FAILED => 0, self::OUTCOME_DECLINED => 1, self::OUTCOME_ERROR => 2, self::OUTCOME_PENDING => 3, self::OUTCOME_APPROVED => 4);
+        foreach ($json['_embedded']['transactionSummaries'] as $summary) {
+            $id = isset($summary['id']) ? (string)$summary['id'] : '';
+            $code = self::getPath($summary, 'clientReferenceInformation.code');
+            $outcome = self::searchOutcome($summary);
+            if ($code !== $reference || $outcome === null || in_array($id, $ignoreIds, true)) {
+                continue;
+            }
+            if ($best && $rank[$best['outcome']] >= $rank[$outcome]) {
+                continue;
+            }
+            $amount = self::getPath($summary, 'orderInformation.amountDetails.totalAmount');
+            $currency = self::getPath($summary, 'orderInformation.amountDetails.currency');
+            $best = array(
+                'outcome' => $outcome,
+                'raw_status' => 'search reasonCode '.self::getPath($summary, 'applicationInformation.reasonCode'),
+                'id' => $id,
+                'reference' => $reference,
+                'amount' => is_numeric($amount) ? (float)$amount : null,
+                'currency' => $currency ? Tools::strtoupper((string)$currency) : null,
+                'reason' => '',
+            );
+        }
+        if ($best && $best['outcome'] === self::OUTCOME_ERROR) {
+            throw new Pbb06Exception('Transaction '.$best['id'].' has no clear result');
+        }
+        return $best;
+    }
+
+    /**
+     * Outcome of a search hit, from its card authorisation (ics_auth).
+     * Documented values: rCode 1 = success, 0 = declined, -1 = error.
+     * @return string|null null when it is not a card payment (3DS check, settlement, refund...)
+     */
+    protected static function searchOutcome(array $summary)
+    {
+        $applications = self::getPath($summary, 'applicationInformation.applications');
+        if (!is_array($applications)) {
+            return self::OUTCOME_ERROR;
+        }
+        $overall = self::getPath($summary, 'applicationInformation.reasonCode');
+        $isAuthentication = false;
+        foreach ($applications as $application) {
+            if (isset($application['name']) && strpos((string)$application['name'], 'ics_pa_') === 0) {
+                $isAuthentication = true;
+            }
+        }
+        foreach ($applications as $application) {
+            if (!isset($application['name']) || $application['name'] !== 'ics_auth') {
+                continue;
+            }
+            $rCode = isset($application['rCode']) ? (string)$application['rCode'] : '';
+            $reason = isset($application['reasonCode']) ? (string)$application['reasonCode'] : '';
+            if ($reason === '100' || ($reason === '' && $rCode === '1')) {
+                // Money is held. Anything else wrong with the request (e.g. fraud screen): manual review.
+                return $overall === null || (string)$overall === '100' ? self::OUTCOME_APPROVED : self::OUTCOME_PENDING;
+            }
+            if (in_array($reason, array('110', '480')) || $rCode === '1') {
+                return self::OUTCOME_PENDING; // partial approval / review
+            }
+            if ($isAuthentication && in_array((string)$overall, array('475', '476'))) {
+                break; // stopped by 3DS before the authorisation
+            }
+            return $rCode === '0' ? self::OUTCOME_DECLINED : self::OUTCOME_ERROR;
+        }
+        // 475 = challenge needed, 476 = authentication failed: nothing was paid
+        return $isAuthentication && in_array((string)$overall, array('475', '476')) ? self::OUTCOME_AUTH_FAILED : null;
     }
 
     /**
@@ -271,8 +406,13 @@ class Pbb06UnifiedCheckout
             $reason = (string)$application['rMessage'];
         }
 
+        $outcome = self::mapOutcome($status, $reasonCode);
+        if ($outcome === self::OUTCOME_DECLINED && $reason === 'CONSUMER_AUTHENTICATION_FAILED') {
+            $outcome = self::OUTCOME_AUTH_FAILED;
+        }
+
         return array(
-            'outcome' => self::mapOutcome($status, $reasonCode),
+            'outcome' => $outcome,
             'raw_status' => $status !== null ? $status : ($reasonCode !== null ? 'reasonCode '.$reasonCode : ''),
             'id' => $id,
             'reference' => $reference,
@@ -288,8 +428,14 @@ class Pbb06UnifiedCheckout
         if (in_array($status, array('AUTHORIZED', 'TRANSMITTED', 'COMPLETED', 'CAPTURED', 'SETTLED', 'ACCEPT'))) {
             return self::OUTCOME_APPROVED;
         }
-        if (in_array($status, array('AUTHORIZED_PENDING_REVIEW', 'PENDING_REVIEW', 'PENDING', 'PENDING_AUTHENTICATION', 'REVIEW'))) {
+        if (in_array($status, array('AUTHORIZED_PENDING_REVIEW', 'PENDING_REVIEW', 'PENDING', 'REVIEW'))) {
             return self::OUTCOME_PENDING;
+        }
+        if ($status === 'PENDING_AUTHENTICATION') {
+            return self::OUTCOME_AUTH_REQUIRED;
+        }
+        if ($status === 'AUTHENTICATION_FAILED') {
+            return self::OUTCOME_AUTH_FAILED;
         }
         if (in_array($status, array('DECLINED', 'AUTHORIZED_RISK_DECLINED', 'REJECTED', 'FAILED', 'DECLINE'))) {
             return self::OUTCOME_DECLINED;

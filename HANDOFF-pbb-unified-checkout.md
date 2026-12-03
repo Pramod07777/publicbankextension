@@ -31,8 +31,8 @@ _Last updated: 2 Dec 2026_
 | Scope of Work (no hours; covers 6/12/24) | Drafted. Doc: https://claude.ai/artifact/7g6rK8TRDfqEdmx3y6RAYZ |
 | Prompt for Claude in VS Code to implement | Written (see §6) |
 | Email to bank (22 questions, sandbox request) | Drafted and reformatted (sections A–F, Q1–22). Advised adding "I am the payment integration vendor for Illegear" and CC'ing Illegear's contact |
-| Bank sandbox credentials | **Waiting on bank** |
-| Development | pbb06 coded and tested locally against a simulated bank (see §7–§8). Not yet tested on the CyberSource sandbox. pbb, pbb12, pbb18 not started |
+| Bank sandbox credentials | Received 3 Dec 2026 |
+| Development | pbb06 works on the CyberSource sandbox in a real browser (see §8–§9). pbb, pbb12, pbb18 not started |
 
 **Open follow-ups**
 - The quotation covers the 6-month module only. It needs re-pricing for straight, 12 and 18 months (or 24, see warning above).
@@ -116,7 +116,7 @@ The UC developer guide says Unified Checkout webhooks are encrypted (MLE), so pb
 2. Register the certificate with CyberSource: `POST /kms/egress/v2/keys-asym` (test host `apitest.cybersource.com`). Put the certificate body on one line, without the BEGIN/END lines, in `keyInformation.pub`. Each webhook subscription needs its own certificate.
 3. Create the digital signature key: `POST /kms/egress/v2/keys-sym` (`keyType: sharedSecret`, `provider: nrtd`). Save the returned `keyId` and `key` in the module settings as **Digital signature Key ID** and **Key**. Replace them yearly.
 4. Paste the contents of `request_private.pem` into the module settings as **MLE private key (PEM)**. Never commit or email this file.
-5. Create the subscription (`POST /notification-subscriptions/v2/webhooks`, product `payments`, events `payments.authorization.status.accepted`, `.rejected` and `.reviewed`; CyberSource support must enable them first, `securityPolicy.securityType: KEY`) with the module's webhook URL.
+5. Create the subscription: `POST /notification-subscriptions/v2/webhooks` with `products: [{productId: "unifiedCheckout", eventTypes: ["uc.orders.transactionresults"]}]`, `securityPolicy.securityType: "key"`, and the module's webhook URL as `webhookUrl` and `healthCheckUrl`. On the sandbox (3 Dec 2026) a new subscription had the status `PENDING_REVIEW` and could not be activated through the API: ask CyberSource or PBB to approve it. The sandbox listed this event with `payloadEncryption: false`. The `payments` product was not listed.
 
 **Confirmed by Visa (Jacky Lam):** the body is `{"encryptedRequest": <JWE>}` (RSA-OAEP-256, A256GCM), and the signature covers the decrypted payload.
 
@@ -124,9 +124,21 @@ The webhook log (`ps_pbb06_webhook_log`) marks decrypted notifications with `(ml
 
 Inbound webhook IPs (for a firewall allow-list): 198.241.206.21, 198.241.207.21.
 
-## 8. Server processing, 3-D Secure and double payment protection (v2.0.1)
+## 8. Payment processing, 3-D Secure and double payment protection
 
-Visa (Jacky Lam, Dec 2026) confirmed that instalments need server processing, that we must call Payer Authentication ourselves, and that `uc.orders.transactionresults` is not sent for these payments. Set **Payment processing** to the server option (the default on new installs) and keep **3-D Secure** on.
+**Use Unified Checkout processing ("auto").** On 3 Dec 2026 Visa (Jacky Lam) confirmed that the instalment merchant IDs can use `completeMandate` (CAPTURE, with 3-D Secure), because PBB needs no instalment fields. The webhook is then `uc.orders.transactionresults`. Auto is the default on new installs; stores that already have the module must change the setting. Real instalments can only be checked in live.
+
+Double payment protection in auto mode:
+
+- Browser: if the shop does not answer after a payment, the same result is sent again. No new payment form is opened.
+- Server: before each new payment form, Transaction Search is asked whether this cart was already paid. If search does not work, no form is shown. New payments took about 5 seconds to appear in search on the sandbox.
+- A customer who pays in two open tabs at the same time can still pay twice.
+
+**The rest of this section is about server processing**, which stays available as a setting.
+
+### Server processing (v2.0.1)
+
+With server processing we call Payer Authentication ourselves, and `uc.orders.transactionresults` is not sent. Keep **3-D Secure** on.
 
 **Payment steps**
 
@@ -165,7 +177,7 @@ Found by testing on the real sandbox (the simulated bank did not show these):
 
 - `/risk/v1/authentication-setups` answers 404 to `Accept: application/json`, and `/tss/` answers 406 to `application/hal+json`. The module sends `*/*`.
 - Transaction Search does not accept encrypted requests. Its answers can be encrypted.
-- Checked: session, 3-D Secure (challenge, frictionless, failed), payment, search and transaction detail. Not checked yet: the real card form and OTP page in a browser (needs HTTPS), payments webhooks, live instalments.
+- Checked: session, 3-D Secure (challenge, frictionless, failed), payment, search and transaction detail. Real card form and OTP page in a browser: checked in both processing modes, including lost answers after a payment. Not checked yet: a real webhook from CyberSource, live instalments.
 
 PBB confirmed that the merchant ID alone selects the instalment plan, so "Send instalment plan to bank" is now "none" for new installs.
 

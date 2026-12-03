@@ -1848,8 +1848,8 @@ class pbb06 extends PaymentModule
 					'.$this->settingRow($this->l('Client version (optional)'), $this->textInput('pbb06_uc_client_version', $s['client_version'])
 						.'<br /><small>'.$this->l('Leave empty unless the bank asks for a specific version.').'</small>').'
 					'.$this->settingRow($this->l('Payment processing'), $this->select('pbb06_uc_processing', $s['processing'], array(
-						Pbb06Config::PROCESSING_AUTO => $this->l('Unified Checkout processes the payment (autoProcessing) - cannot send the instalment plan'),
-						Pbb06Config::PROCESSING_SERVER => $this->l('Shop server calls the Payments API with the transient token - required for instalments'),
+						Pbb06Config::PROCESSING_AUTO => $this->l('Unified Checkout processes the payment and the OTP (recommended)'),
+						Pbb06Config::PROCESSING_SERVER => $this->l('Shop server processes the payment and the OTP (only if the bank asks for it)'),
 					))).'
 					'.$this->settingRow($this->l('Transaction type'), $this->select('pbb06_uc_capture', $s['capture'], array(
 						'sale' => $this->l('Sale (authorise and capture)'),
@@ -1859,10 +1859,10 @@ class pbb06 extends PaymentModule
 						.' <small>'.$this->l('Verifies the cardholder (OTP) before payment, in both processing modes.').'</small>').'
 					'.$this->settingRow($this->l('Decision Manager'), $this->checkbox('pbb06_uc_dm', $s['dm'])).'
 					'.$this->settingRow($this->l('Send instalment plan to bank'), $this->select('pbb06_uc_instalment_mode', $s['instalment_mode'], array(
-						Pbb06Config::INSTALMENT_AUTO => $this->l('Yes - with the request of the selected processing mode (recommended)'),
+						Pbb06Config::INSTALMENT_AUTO => $this->l('Yes - with the request of the selected processing mode'),
 						Pbb06Config::INSTALMENT_SESSIONS => $this->l('Yes - always in the Unified Checkout session request (autoProcessing)'),
 						Pbb06Config::INSTALMENT_PAYMENTS => $this->l('Yes - always in the Payments API request (server processing)'),
-						Pbb06Config::INSTALMENT_NONE => $this->l('No - the bank identifies the plan by the merchant ID only'),
+						Pbb06Config::INSTALMENT_NONE => $this->l('No - the bank identifies the plan by the merchant ID only (recommended)'),
 					))).'
 					'.$this->settingRow($this->l('Instalment JSON'), '<textarea name="pbb06_uc_instalment_json" style="width:460px; height:80px">'
 						.$this->esc($s['instalment_json']).'</textarea><br /><small>'

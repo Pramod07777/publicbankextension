@@ -42,13 +42,11 @@ class pbb06SessionModuleFrontController extends ModuleFrontController
 
         try {
             $uc = new Pbb06UnifiedCheckout();
-            if (!Pbb06Config::isAutoProcessing()) {
-                // Never offer a new payment while an earlier one may have succeeded
-                $payment = new Pbb06ServerPayment($uc, new Pbb06OrderService($this->module));
-                $previous = $payment->checkPrevious($cart);
-                if ($previous && $previous['id_order']) {
-                    $this->respond(array('ok' => true, 'redirect' => $this->confirmationUrl($cart, $previous['id_order'])));
-                }
+            // Never offer a new payment while an earlier one may have succeeded
+            $payment = new Pbb06ServerPayment($uc, new Pbb06OrderService($this->module));
+            $previous = Pbb06Config::isAutoProcessing() ? $payment->checkPreviousAuto($cart) : $payment->checkPrevious($cart);
+            if ($previous && $previous['id_order']) {
+                $this->respond(array('ok' => true, 'redirect' => $this->confirmationUrl($cart, $previous['id_order'])));
             }
             $session = $uc->createSession($cart);
         } catch (Pbb06PaymentUnresolvedException $e) {

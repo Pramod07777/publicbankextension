@@ -24,6 +24,7 @@
       data-msg-loading="{l s='Loading secure payment form...' mod='pbb06'}"
       data-msg-choose="{l s='Choose how to pay below to complete your instalment payment.' mod='pbb06'}"
       data-msg-processing="{l s='Confirming your payment, please do not close this page...' mod='pbb06'}"
+      data-msg-unconfirmed="{l s='We could not reach the shop to confirm your payment. Please press retry: you will not be charged twice.' mod='pbb06'}"
       data-msg-verifying="{l s='Contacting your card bank, please do not close this page...' mod='pbb06'}"
       data-msg-challenge="{l s='Please complete the verification of your card bank.' mod='pbb06'}"
       data-msg-cancel="{l s='Cancel' mod='pbb06'}"

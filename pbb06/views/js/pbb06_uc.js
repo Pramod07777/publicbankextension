@@ -20,10 +20,12 @@
     var DEVICE_DATA_TIMEOUT = 10000; // CyberSource: collection can take up to 10 seconds
     var CHALLENGE_TIMEOUT = 600000;
     var CHALLENGE_DONE = 'pbb06-challenge-done'; // sent by challenge_return.php
+    var RESULT_ATTEMPTS = 3;
     var FRAME_SANDBOX = 'allow-forms allow-scripts allow-same-origin allow-pointer-lock allow-popups';
     var FRAME_ALLOW = 'payment *; publickey-credentials-get *; publickey-credentials-create *';
     var busy = false;
     var libraryPromise = null;
+    var unsentResult = null; // paid by Unified Checkout, but our server has not answered yet
 
     function getForm() {
         return document.getElementById(FORM_ID);
@@ -298,6 +300,30 @@
             });
     }
 
+    /** A lost answer must never lead to a second payment: send the same result again. */
+    function submitResult(form, result, attempt) {
+        var data = form.dataset;
+        unsentResult = result;
+        return post(data.resultUrl, { ajax: 1, token: data.token, result: result })
+            .catch(function () {
+                return null;
+            })
+            .then(function (response) {
+                if (response && (response.redirect || response.message)) {
+                    unsentResult = null;
+                    return response;
+                }
+                if (attempt >= RESULT_ATTEMPTS) {
+                    return { ok: false, retry: true, message: data.msgUnconfirmed };
+                }
+                return new Promise(function (resolve) {
+                    setTimeout(resolve, 2000);
+                }).then(function () {
+                    return submitResult(form, result, attempt + 1);
+                });
+            });
+    }
+
     function start(form) {
         if (busy) {
             return;
@@ -309,6 +335,19 @@
         mountEl.innerHTML = '';
         showRetry(form, false);
         setStatus(form, data.msgLoading, 'info');
+
+        if (unsentResult) {
+            setStatus(form, data.msgProcessing, 'info');
+            submitResult(form, unsentResult, 1)
+                .then(function (response) {
+                    if (response.redirect) {
+                        window.location.href = response.redirect;
+                        return;
+                    }
+                    fail(form, response.message || data.msgError, response.retry);
+                });
+            return;
+        }
 
         post(data.sessionUrl, { ajax: 1, token: data.token })
             .then(function (session) {
@@ -345,7 +384,7 @@
                 if (threeDS) {
                     return payWith3ds(form, result);
                 }
-                return post(data.resultUrl, { ajax: 1, token: data.token, result: result });
+                return submitResult(form, result, 1);
             })
             .then(function (response) {
                 if (response && response.redirect) {

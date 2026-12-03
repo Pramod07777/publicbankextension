@@ -171,7 +171,7 @@ class Pbb06Installer
     {
         $defaults = array(
             'UC_SESSIONS_PATH' => Pbb06Config::DEFAULT_SESSIONS_PATH,
-            'UC_PROCESSING' => Pbb06Config::PROCESSING_SERVER, // Visa: instalments need server processing
+            'UC_PROCESSING' => Pbb06Config::PROCESSING_AUTO, // Visa, Dec 2026: allowed for instalments, the merchant ID selects the plan
             'UC_CAPTURE' => 'sale',
             'UC_3DS' => 1,
             'UC_DM' => 0,

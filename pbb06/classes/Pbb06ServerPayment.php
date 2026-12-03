@@ -167,6 +167,33 @@ class Pbb06ServerPayment
     }
 
     /**
+     * Same for Unified Checkout processing, where the payment never passes through our server:
+     * the bank is asked whether this cart was paid already.
+     * @return array|null handleResult() of an earlier payment that did succeed; null = safe to pay
+     * @throws Pbb06PaymentUnresolvedException
+     */
+    public function checkPreviousAuto(Cart $cart)
+    {
+        $previous = $this->checkPrevious($cart); // attempts made before the mode was changed
+        if ($previous) {
+            return $previous;
+        }
+        try {
+            $result = $this->uc->findPayment(Pbb06OrderService::reference($cart->id));
+        } catch (Pbb06Exception $e) {
+            throw new Pbb06PaymentUnresolvedException('Transaction search failed: '.$e->getMessage());
+        }
+        if (!$result || !in_array($result['outcome'], array(
+            Pbb06UnifiedCheckout::OUTCOME_APPROVED,
+            Pbb06UnifiedCheckout::OUTCOME_PENDING,
+        ))) {
+            return null;
+        }
+        Pbb06Logger::warning('Earlier payment '.$result['id'].' found, no new payment offered', $cart->id);
+        return $this->orders->handleResult($result, 'recovery', Pbb06Config::PROCESSING_AUTO);
+    }
+
+    /**
      * Asks the bank about an attempt whose answer was lost.
      * @return array|null normalised result, null when there is none (yet)
      */

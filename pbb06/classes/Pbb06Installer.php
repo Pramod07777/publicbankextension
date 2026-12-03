@@ -177,6 +177,7 @@ class Pbb06Installer
             'UC_DM' => 0,
             'UC_INSTALMENT_MODE' => Pbb06Config::INSTALMENT_NONE, // PBB: the merchant ID identifies the plan
             'UC_INSTALMENT_JSON' => Pbb06Config::DEFAULT_INSTALMENT_JSON,
+            'UC_MIN_AMOUNT' => Pbb06Config::DEFAULT_MIN_AMOUNT,
             'UC_DECLINE_ORDER' => 1,
         );
         foreach ($defaults as $key => $value) {

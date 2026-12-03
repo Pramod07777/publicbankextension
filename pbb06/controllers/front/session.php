@@ -48,6 +48,10 @@ class pbb06SessionModuleFrontController extends ModuleFrontController
             if ($previous && $previous['id_order']) {
                 $this->respond(array('ok' => true, 'redirect' => $this->confirmationUrl($cart, $previous['id_order'])));
             }
+            // After the check above: a cart that is already paid must always get its order
+            if (!Pbb06Config::meetsMinimum($cart->getOrderTotal(true, Cart::BOTH))) {
+                $this->respond(array('ok' => false, 'message' => $this->module->belowMinimumMessage()), 400);
+            }
             $session = $uc->createSession($cart);
         } catch (Pbb06PaymentUnresolvedException $e) {
             Pbb06Logger::warning('Payment blocked: '.$e->getMessage(), $cart->id);

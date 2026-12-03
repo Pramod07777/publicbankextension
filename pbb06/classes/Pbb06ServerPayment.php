@@ -89,6 +89,9 @@ class Pbb06ServerPayment
             if ($previous) {
                 return $previous;
             }
+            if (!Pbb06Config::meetsMinimum($cart->getOrderTotal(true, Cart::BOTH))) {
+                throw new Pbb06Exception('Cart total is below the instalment minimum, payment not sent');
+            }
             if ($afterChallenge) {
                 $authFields = Pbb06PayerAuth::validateFields($this->takeChallenge($transientToken, $cart));
             }

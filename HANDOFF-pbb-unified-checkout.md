@@ -181,7 +181,19 @@ Found by testing on the real sandbox (the simulated bank did not show these):
 
 PBB confirmed that the merchant ID alone selects the instalment plan, so "Send instalment plan to bank" is now "none" for new installs.
 
-## 10. Reference
+## 10. Minimum order amount
+
+PBB (3 Dec 2026): the instalment minimum is RM 500. The setting "Minimum order amount (RM)" defaults to 500.00, also in shops that already have the module; 0 means no minimum.
+
+- The plan is hidden at checkout below the minimum (`hookPaymentOptions`).
+- The server checks again before a payment can start (`session`, `authsetup`, `Pbb06ServerPayment::send`).
+- Results, webhooks and the recovery of an earlier payment are not checked on purpose: that money has already been taken.
+- Legacy Secure Acceptance (rollback) is unchanged.
+- **To do:** add the same rule when `pbb12` and `pbb18` are built. `pbb` (straight payment) does not need it.
+
+Also from PBB: the bank splits the full sale into instalments after settlement, sets up Unified Checkout on the four live merchant IDs, and has enabled `/tss/v2` there. The merchant generates the live keys in the CyberSource portal.
+
+## 11. Reference
 
 - Bank guide: "Kick start – Upgrading to Unified Checkout" (PDF, 10 slides). Covers feature comparison, endpoint change, request/response and auth changes, migration steps, payment flow, and FAQ.
 - Quotation doc: https://claude.ai/artifact/5vh39yJycGLJZcSbars6tQ

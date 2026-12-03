@@ -32,6 +32,7 @@ class Pbb06Config
     const PLAN_MONTHS = 6;
 
     const CURRENCY = 'MYR';
+    const DEFAULT_MIN_AMOUNT = '500.00'; // MYR, PBB Dec 2026: minimum for instalment plans
     const HOST_TEST = 'apitest.cybersource.com';
     const HOST_LIVE = 'api.cybersource.com';
     const DEFAULT_SESSIONS_PATH = '/uc/v1/sessions';
@@ -63,7 +64,7 @@ class Pbb06Config
             // Unified Checkout
             'UC_MERCHANT_ID', 'UC_KEY_ID', 'UC_SECRET', 'CERT_SIGN', 'CERT_MLE',
             'UC_SESSIONS_PATH', 'UC_CLIENT_VERSION', 'UC_PROCESSING', 'UC_CAPTURE',
-            'UC_3DS', 'UC_DM', 'UC_INSTALMENT_MODE', 'UC_INSTALMENT_JSON', 'UC_DECLINE_ORDER',
+            'UC_3DS', 'UC_DM', 'UC_INSTALMENT_MODE', 'UC_INSTALMENT_JSON', 'UC_MIN_AMOUNT', 'UC_DECLINE_ORDER',
             'WH_KEY_ID', 'WH_KEY', 'WH_MLE_KEY',
             'OS_PENDING', 'JWK_CACHE',
             // shared test/live switch (existing key, 'on' = test)
@@ -199,6 +200,18 @@ class Pbb06Config
         }
         $data = json_decode(strtr($json, $replace), true);
         return is_array($data) ? $data : array();
+    }
+
+    /** Smallest order total (MYR) that may be paid by instalments; 0 = no minimum */
+    public static function getMinimumAmount()
+    {
+        return (float)self::get('UC_MIN_AMOUNT', self::DEFAULT_MIN_AMOUNT);
+    }
+
+    /** Compared in cents, so that a total equal to the minimum always passes. */
+    public static function meetsMinimum($total)
+    {
+        return (int)round((float)$total * 100) >= (int)round(self::getMinimumAmount() * 100);
     }
 
     public static function createOrderOnDecline()

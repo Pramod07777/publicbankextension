@@ -36,6 +36,10 @@ class pbb06AuthsetupModuleFrontController extends ModuleFrontController
             $this->respond(array('ok' => false, 'message' => $this->module->l('This payment method is not available.', 'authsetup')), 400);
         }
 
+        if (!Pbb06Config::meetsMinimum($cart->getOrderTotal(true, Cart::BOTH))) {
+            $this->respond(array('ok' => false, 'message' => $this->module->belowMinimumMessage()), 400);
+        }
+
         try {
             $auth = new Pbb06PayerAuth();
             $setup = $auth->setup(Pbb06Jwt::find((string)Tools::getValue('result')), $cart);

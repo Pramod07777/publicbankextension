@@ -532,7 +532,9 @@ class pbb06 extends PaymentModule
 
         // Unified Checkout: the session is created by AJAX when the customer clicks "Place order",
         // so the amount is always the final cart total and nothing secret is rendered here.
-        if (!Pbb06Config::hasUcCredentials() || !$this->isCartEligible($cart)) {
+        if (!Pbb06Config::hasUcCredentials() || !$this->isCartEligible($cart)
+            || !Pbb06Config::meetsMinimum($cart->getOrderTotal(true, Cart::BOTH))
+        ) {
             return array();
         }
         $this->smarty->assign(array(
@@ -555,6 +557,14 @@ class pbb06 extends PaymentModule
         }
         $currency = new Currency((int)$cart->id_currency);
         return Validate::isLoadedObject($currency) && Tools::strtoupper($currency->iso_code) === Pbb06Config::CURRENCY;
+    }
+
+    public function belowMinimumMessage()
+    {
+        return sprintf(
+            $this->l('This instalment plan needs an order of at least RM%s. Please choose another payment method.'),
+            number_format(Pbb06Config::getMinimumAmount(), 2, '.', '')
+        );
     }
 
     /**
@@ -1870,6 +1880,8 @@ class pbb06 extends PaymentModule
 							.$this->l('Use exactly the fields the bank confirms. Leave empty to restore the default.'))
 						.'<br />'.$this->esc($this->l('Example for RM100.00').': '.$s['instalment_example'])
 						.'</small>').'
+					'.$this->settingRow($this->l('Minimum order amount (RM)'), $this->textInput('pbb06_uc_min_amount', $s['min_amount'])
+						.'<br /><small>'.$this->l('The plan is hidden below this order total. 0 = no minimum. Leave empty to restore the default (500.00). Not used by legacy Secure Acceptance.').'</small>').'
 					'.$this->settingRow($this->l('Declined payments'), $this->checkbox('pbb06_uc_decline_order', $s['decline_order'])
 						.' '.$this->l('Create an order in "Payment error" status (previous behaviour)')).'
 
@@ -2012,6 +2024,7 @@ class pbb06 extends PaymentModule
             'instalment_mode' => Pbb06Config::getInstalmentMode(),
             'instalment_json' => Pbb06Config::getInstalmentJson(),
             'instalment_example' => json_encode(Pbb06Config::getInstalmentFragment(100)),
+            'min_amount' => number_format(Pbb06Config::getMinimumAmount(), 2, '.', ''),
             'decline_order' => Pbb06Config::createOrderOnDecline(),
             'wh_key_id' => Pbb06Config::get('WH_KEY_ID', ''),
             'has_wh_key' => Pbb06Config::get('WH_KEY', '') !== '',
@@ -2034,7 +2047,7 @@ class pbb06 extends PaymentModule
         $v = array();
         foreach (array('pbb06_uc_merchant_id', 'pbb06_uc_key_id', 'pbb06_uc_secret', 'pbb06_uc_sessions_path',
             'pbb06_uc_client_version', 'pbb06_uc_processing', 'pbb06_uc_capture', 'pbb06_uc_instalment_mode',
-            'pbb06_uc_instalment_json', 'pbb06_wh_key_id', 'pbb06_wh_key', 'pbb06_wh_mle_key', 'pbb06_key_name', 'pbb06_access_key',
+            'pbb06_uc_instalment_json', 'pbb06_uc_min_amount', 'pbb06_wh_key_id', 'pbb06_wh_key', 'pbb06_wh_mle_key', 'pbb06_key_name', 'pbb06_access_key',
             'pbb06_secret_key', 'pbb06_profile_id') as $field) {
             $v[$field] = trim((string)Tools::getValue($field, ''));
         }
@@ -2108,6 +2121,12 @@ class pbb06 extends PaymentModule
                 $errors[] = $this->l('Sending the instalment JSON in the session request requires autoProcessing.');
             }
         }
+        if ($v['pbb06_uc_min_amount'] === '') {
+            $v['pbb06_uc_min_amount'] = Pbb06Config::DEFAULT_MIN_AMOUNT;
+        }
+        if (!preg_match('/^\d{1,7}(\.\d{1,2})?$/D', $v['pbb06_uc_min_amount'])) {
+            $errors[] = $this->l('Minimum order amount must be a number such as 500 or 500.00 (no comma).');
+        }
         if ($v['pbb06_wh_key_id'] !== '' && !preg_match('/^[A-Za-z0-9_\-]{4,64}$/', $v['pbb06_wh_key_id'])) {
             $errors[] = $this->l('Webhook Key ID looks invalid.');
         }
@@ -2152,6 +2171,7 @@ class pbb06 extends PaymentModule
         Pbb06Config::set('UC_DM', Tools::getValue('pbb06_uc_dm') ? 1 : 0);
         Pbb06Config::set('UC_INSTALMENT_MODE', $v['pbb06_uc_instalment_mode']);
         Pbb06Config::set('UC_INSTALMENT_JSON', $v['pbb06_uc_instalment_json']);
+        Pbb06Config::set('UC_MIN_AMOUNT', number_format((float)$v['pbb06_uc_min_amount'], 2, '.', ''));
         Pbb06Config::set('UC_DECLINE_ORDER', Tools::getValue('pbb06_uc_decline_order') ? 1 : 0);
         Pbb06Config::set('WH_KEY_ID', $v['pbb06_wh_key_id']);
         if ($v['pbb06_wh_key'] !== '') {

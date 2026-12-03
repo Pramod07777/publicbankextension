@@ -82,6 +82,35 @@ class Pbb06Jwe
     }
 
     /**
+     * @param string $certificatePem receiver's certificate
+     * @param string $keyId receiver's key id
+     * @return string compact serialization (RSA-OAEP, A256GCM)
+     * @throws Pbb06Exception
+     */
+    public static function encrypt($plaintext, $certificatePem, $keyId)
+    {
+        $header = Pbb06Jwt::b64urlEncode(json_encode(array(
+            'alg' => 'RSA-OAEP',
+            'enc' => 'A256GCM',
+            'cty' => 'JWT',
+            'kid' => $keyId,
+            'iat' => time(),
+        )));
+        $cek = random_bytes(32);
+        $iv = random_bytes(12);
+        $tag = '';
+        $encryptedKey = '';
+        $ciphertext = openssl_encrypt($plaintext, 'aes-256-gcm', $cek, OPENSSL_RAW_DATA, $iv, $tag, $header, 16);
+        if ($ciphertext === false || !openssl_public_encrypt($cek, $encryptedKey, $certificatePem, OPENSSL_PKCS1_OAEP_PADDING)) {
+            throw new Pbb06Exception('Request could not be encrypted');
+        }
+        return implode('.', array_merge(
+            array($header),
+            array_map(array('Pbb06Jwt', 'b64urlEncode'), array($encryptedKey, $iv, $ciphertext, $tag))
+        ));
+    }
+
+    /**
      * @param string $jwe compact serialization
      * @param string $privateKeyPem PEM RSA private key (unencrypted)
      * @return array plaintext, header

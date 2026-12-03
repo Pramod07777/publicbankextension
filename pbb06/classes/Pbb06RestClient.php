@@ -39,6 +39,9 @@ class Pbb06RestClient
 {
     const TIMEOUT = 30;
 
+    // /risk/ refuses application/json (404) and /tss/ refuses hal+json (406); both take this
+    const ACCEPT = '*/*';
+
     /** @var string */
     protected $host;
     /** @var array */
@@ -59,15 +62,24 @@ class Pbb06RestClient
      * @return array status, body, json, correlation_id
      * @throws Pbb06Exception on transport errors
      */
-    public function request($method, $path, $payload = null, $accept = 'application/json')
+    public function request($method, $path, $payload = null, $accept = self::ACCEPT)
     {
         $body = $payload === null ? '' : json_encode($payload);
-        $headers = Pbb06HttpSignature::buildHeaders($method, $this->host, $path, $body, $this->credentials);
+        $useCertificate = Pbb06RestCertificate::isConfigured();
+        if ($useCertificate) {
+            // Transaction Search refuses encrypted requests (its responses may be encrypted)
+            if ($body !== '' && strpos($path, '/tss/') !== 0) {
+                $body = Pbb06RestCertificate::encryptBody($body);
+            }
+            $headers = Pbb06RestCertificate::buildHeaders($method, $this->host, $path, $body, $this->credentials['merchant_id']);
+        } else {
+            $headers = Pbb06HttpSignature::buildHeaders($method, $this->host, $path, $body, $this->credentials);
+        }
         $headers[] = 'Accept: '.$accept;
         if ($body !== '') {
             $headers[] = 'Content-Type: application/json;charset=utf-8';
         }
-        return $this->send($method, $path, $body, $headers);
+        return $this->send($method, $path, $body, $headers, $useCertificate);
     }
 
     /**
@@ -78,7 +90,7 @@ class Pbb06RestClient
         return $this->send('GET', $path, '', array('Accept: application/json'));
     }
 
-    protected function send($method, $path, $body, array $headers)
+    protected function send($method, $path, $body, array $headers, $decrypt = false)
     {
         if (!function_exists('curl_init')) {
             throw new Pbb06Exception('cURL extension is not available');
@@ -112,6 +124,15 @@ class Pbb06RestClient
         $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
 
+        if ($decrypt) {
+            try {
+                $response = Pbb06RestCertificate::decryptBody($response);
+            } catch (Pbb06Exception $e) {
+                // The gateway did answer: callers must not treat this as "not processed"
+                Pbb06Logger::error('HTTP '.$method.' '.$path.' answer '.$status.' could not be decrypted: '.$e->getMessage());
+                throw new Pbb06TransportException('The gateway answer could not be decrypted');
+            }
+        }
         $json = json_decode($response, true);
         $result = array(
             'status' => $status,

@@ -61,7 +61,7 @@ class Pbb06Config
     {
         return array(
             // Unified Checkout
-            'UC_MERCHANT_ID', 'UC_KEY_ID', 'UC_SECRET',
+            'UC_MERCHANT_ID', 'UC_KEY_ID', 'UC_SECRET', 'CERT_SIGN', 'CERT_MLE',
             'UC_SESSIONS_PATH', 'UC_CLIENT_VERSION', 'UC_PROCESSING', 'UC_CAPTURE',
             'UC_3DS', 'UC_DM', 'UC_INSTALMENT_MODE', 'UC_INSTALMENT_JSON', 'UC_DECLINE_ORDER',
             'WH_KEY_ID', 'WH_KEY', 'WH_MLE_KEY',
@@ -128,7 +128,10 @@ class Pbb06Config
     public static function hasUcCredentials()
     {
         $c = self::getCredentials();
-        return $c['merchant_id'] !== '' && $c['key_id'] !== '' && $c['secret'] !== '';
+        if ($c['merchant_id'] === '') {
+            return false;
+        }
+        return Pbb06RestCertificate::isConfigured() || ($c['key_id'] !== '' && $c['secret'] !== '');
     }
 
     public static function isAutoProcessing()

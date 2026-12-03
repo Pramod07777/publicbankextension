@@ -175,7 +175,7 @@ class Pbb06Installer
             'UC_CAPTURE' => 'sale',
             'UC_3DS' => 1,
             'UC_DM' => 0,
-            'UC_INSTALMENT_MODE' => Pbb06Config::INSTALMENT_AUTO,
+            'UC_INSTALMENT_MODE' => Pbb06Config::INSTALMENT_NONE, // PBB: the merchant ID identifies the plan
             'UC_INSTALMENT_JSON' => Pbb06Config::DEFAULT_INSTALMENT_JSON,
             'UC_DECLINE_ORDER' => 1,
         );

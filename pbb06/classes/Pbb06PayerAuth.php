@@ -173,7 +173,7 @@ class Pbb06PayerAuth
             'width' => self::$windowSizes[$size][0],
             'height' => self::$windowSizes[$size][1],
             'message' => Tools::substr($get('cardholderMessage'), 0, 255),
-            'summary' => 'enrolled='.$get('veresEnrolled').' pares='.$get('paresStatus').' eci='.$get('eci').$get('eciRaw'),
+            'summary' => 'enrolled='.$get('veresEnrolled').' pares='.$get('paresStatus').' eci='.($get('eci') !== '' ? $get('eci') : $get('eciRaw')),
         );
     }
 

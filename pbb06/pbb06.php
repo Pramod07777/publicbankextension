@@ -35,6 +35,7 @@ require_once dirname(__FILE__).'/classes/Pbb06Jwt.php';
 require_once dirname(__FILE__).'/classes/Pbb06Jwe.php';
 require_once dirname(__FILE__).'/classes/Pbb06UnifiedCheckout.php';
 require_once dirname(__FILE__).'/classes/Pbb06OrderService.php';
+require_once dirname(__FILE__).'/classes/Pbb06RestCertificate.php';
 require_once dirname(__FILE__).'/classes/Pbb06PayerAuth.php';
 require_once dirname(__FILE__).'/classes/Pbb06ServerPayment.php';
 require_once dirname(__FILE__).'/classes/Pbb06Webhook.php';
@@ -1829,13 +1830,17 @@ class pbb06 extends PaymentModule
 		$webhookUrl = $this->context->link->getModuleLink($this->name, 'webhook', array(), true);
 
 		$t =
-		'<form action="'.Tools::htmlentitiesUTF8($_SERVER['REQUEST_URI']).'" method="post" autocomplete="off">
+		'<form action="'.Tools::htmlentitiesUTF8($_SERVER['REQUEST_URI']).'" method="post" autocomplete="off" enctype="multipart/form-data">
 			<fieldset>
 				<table border="0" width="760" cellpadding="0" cellspacing="0" id="form">
 					<tr><td colspan="2"><h3>'.$this->l('Unified Checkout (CyberSource REST)').'</h3></td></tr>
 					'.$this->settingRow($this->l('Test Mode'), $this->checkbox('pbb06_test', $s['test'])
 						.' <small>'.$this->l('Test host').': '.Pbb06Config::HOST_TEST.' / '.$this->l('Live host').': '.Pbb06Config::HOST_LIVE.'</small>').'
 					'.$this->settingRow($this->l('Merchant ID'), $this->textInput('pbb06_uc_merchant_id', $s['merchant_id'])).'
+					'.$this->settingRow($this->l('REST certificate (.p12)'), '<input type="file" name="pbb06_cert_sign" accept=".p12" /><br /><small>'.$this->esc($s['cert_sign']).'</small>').'
+					'.$this->settingRow($this->l('API Response MLE key (.p12)'), '<input type="file" name="pbb06_cert_mle" accept=".p12" /><br /><small>'.$this->esc($s['cert_mle']).'</small>').'
+					'.$this->settingRow($this->l('Password of the .p12 files'), '<input type="password" name="pbb06_cert_password" value="" autocomplete="new-password" style="width: 300px;" /><br /><small>'
+						.$this->esc($this->l('Only needed when uploading. It is not stored. When both files are saved, they are used instead of the shared secret below.')).'</small>').'
 					'.$this->settingRow($this->l('REST Key ID'), $this->textInput('pbb06_uc_key_id', $s['key_id'])).'
 					'.$this->settingRow($this->l('REST Shared Secret'), $this->secretInput('pbb06_uc_secret', $s['has_secret'])).'
 					'.$this->settingRow($this->l('Sessions endpoint path'), $this->textInput('pbb06_uc_sessions_path', $s['sessions_path'])
@@ -1996,6 +2001,8 @@ class pbb06 extends PaymentModule
             'merchant_id' => Pbb06Config::get('UC_MERCHANT_ID', ''),
             'key_id' => Pbb06Config::get('UC_KEY_ID', ''),
             'has_secret' => Pbb06Config::get('UC_SECRET', '') !== '',
+            'cert_sign' => $this->describeCertificate('CERT_SIGN'),
+            'cert_mle' => $this->describeCertificate('CERT_MLE'),
             'sessions_path' => Pbb06Config::getSessionsPath(),
             'client_version' => Pbb06Config::get('UC_CLIENT_VERSION', ''),
             'processing' => Pbb06Config::get('UC_PROCESSING', Pbb06Config::PROCESSING_AUTO),
@@ -2042,9 +2049,31 @@ class pbb06 extends PaymentModule
         if ($v['pbb06_uc_secret'] !== '' && !$this->isBase64Key($v['pbb06_uc_secret'])) {
             $errors[] = $this->l('REST Shared Secret must be the base64 shared secret key from Business Center.');
         }
+        $certificates = array();
+        foreach (array('CERT_SIGN' => 'pbb06_cert_sign', 'CERT_MLE' => 'pbb06_cert_mle') as $configKey => $field) {
+            if (empty($_FILES[$field]['tmp_name'])) {
+                continue;
+            }
+            try {
+                if ((int)$_FILES[$field]['size'] > 65536) {
+                    throw new Pbb06Exception('The .p12 file is too large');
+                }
+                $certificates[$configKey] = Pbb06RestCertificate::readP12(
+                    Tools::file_get_contents($_FILES[$field]['tmp_name']),
+                    isset($_POST['pbb06_cert_password']) ? (string)$_POST['pbb06_cert_password'] : ''
+                );
+                if ($certificates[$configKey]['expires'] < time()) {
+                    throw new Pbb06Exception('The certificate in the .p12 file has expired');
+                }
+            } catch (Pbb06Exception $e) {
+                $errors[] = $e->getMessage().' ('.$_FILES[$field]['name'].')';
+            }
+        }
+        $hasCertificates = (isset($certificates['CERT_SIGN']) || Pbb06RestCertificate::get('CERT_SIGN'))
+            && (isset($certificates['CERT_MLE']) || Pbb06RestCertificate::get('CERT_MLE'));
         $hasSecret = $v['pbb06_uc_secret'] !== '' || Pbb06Config::get('UC_SECRET', '') !== '';
-        if (!$legacy && ($v['pbb06_uc_merchant_id'] === '' || $v['pbb06_uc_key_id'] === '' || !$hasSecret)) {
-            $errors[] = $this->l('Merchant ID, REST Key ID and REST Shared Secret are required unless legacy Secure Acceptance is switched on.');
+        if (!$legacy && ($v['pbb06_uc_merchant_id'] === '' || (!$hasCertificates && ($v['pbb06_uc_key_id'] === '' || !$hasSecret)))) {
+            $errors[] = $this->l('Merchant ID, and either both .p12 files or REST Key ID and REST Shared Secret, are required unless legacy Secure Acceptance is switched on.');
         }
         if ($v['pbb06_uc_sessions_path'] === '') {
             $v['pbb06_uc_sessions_path'] = Pbb06Config::DEFAULT_SESSIONS_PATH;
@@ -2102,13 +2131,16 @@ class pbb06 extends PaymentModule
 
         if ($errors) {
             $this->context->cookie->pbb06MessageSuccess = false;
-            $this->context->cookie->pbb06ConfigMessage = implode(' | ', $errors);
+            $this->context->cookie->pbb06ConfigMessage = str_replace(array('|', '¤'), '', implode(' / ', $errors)); // characters the cookie refuses
             return;
         }
 
         Pbb06Config::set('TEST', Tools::getValue('pbb06_test') ? 'on' : '');
         Pbb06Config::set('UC_MERCHANT_ID', $v['pbb06_uc_merchant_id']);
         Pbb06Config::set('UC_KEY_ID', $v['pbb06_uc_key_id']);
+        foreach ($certificates as $configKey => $certificate) {
+            Pbb06RestCertificate::save($configKey, $certificate);
+        }
         if ($v['pbb06_uc_secret'] !== '') {
             Pbb06Config::set('UC_SECRET', $v['pbb06_uc_secret']);
         }
@@ -2138,6 +2170,16 @@ class pbb06 extends PaymentModule
 
         $this->context->cookie->pbb06MessageSuccess = true;
         $this->context->cookie->pbb06ConfigMessage = 'Settings updated';
+    }
+
+    protected function describeCertificate($configKey)
+    {
+        $certificate = Pbb06RestCertificate::get($configKey);
+        if (!$certificate) {
+            return $this->l('Not set');
+        }
+        return $this->l('Saved').': '.$certificate['mid'].', '.$this->l('key').' '.$certificate['key_id']
+            .', '.$this->l('valid until').' '.date('Y-m-d', $certificate['expires']);
     }
 
     protected function isBase64Key($value)

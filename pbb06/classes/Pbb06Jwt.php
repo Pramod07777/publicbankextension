@@ -214,6 +214,11 @@ class Pbb06Jwt
         return "-----BEGIN PUBLIC KEY-----\n".chunk_split(base64_encode($spki), 64, "\n")."-----END PUBLIC KEY-----\n";
     }
 
+    public static function b64urlEncode($value)
+    {
+        return rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
+    }
+
     public static function b64urlDecode($value)
     {
         $value = strtr((string)$value, '-_', '+/');

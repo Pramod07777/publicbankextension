@@ -151,7 +151,25 @@ No order is created while 3DS is open or after it failed.
 - The content of a `payments.authorization.*` webhook. If it only has the transaction id, the module looks it up.
 - The instalment field names (PBB).
 
-## 9. Reference
+## 9. Certificate login (.p12) and message encryption
+
+CyberSource retires the shared secret (HTTP Signature) in March 2027, so the module can log in with a certificate instead.
+
+- In the module settings, upload two .p12 files from Business Center: "REST certificate" and "API Response MLE key". Enter their password once; it is not stored. Once both are saved, they replace the shared secret.
+- The private keys are stored in the PrestaShop database. Never put .p12 files, keys or passwords in this repository.
+- The settings page shows when each certificate expires. Replace it before that date. The test MLE key expires in June 2027.
+- Live keys must be generated in the live Business Center, one set per merchant ID.
+- If an encrypted answer cannot be read, the payment counts as "result unknown", never as "not paid".
+
+Found by testing on the real sandbox (the simulated bank did not show these):
+
+- `/risk/v1/authentication-setups` answers 404 to `Accept: application/json`, and `/tss/` answers 406 to `application/hal+json`. The module sends `*/*`.
+- Transaction Search does not accept encrypted requests. Its answers can be encrypted.
+- Checked: session, 3-D Secure (challenge, frictionless, failed), payment, search and transaction detail. Not checked yet: the real card form and OTP page in a browser (needs HTTPS), payments webhooks, live instalments.
+
+PBB confirmed that the merchant ID alone selects the instalment plan, so "Send instalment plan to bank" is now "none" for new installs.
+
+## 10. Reference
 
 - Bank guide: "Kick start – Upgrading to Unified Checkout" (PDF, 10 slides). Covers feature comparison, endpoint change, request/response and auth changes, migration steps, payment flow, and FAQ.
 - Quotation doc: https://claude.ai/artifact/5vh39yJycGLJZcSbars6tQ
